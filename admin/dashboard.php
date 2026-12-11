@@ -73,8 +73,7 @@ $classRows = $pdo->query(
             COUNT(a.id) AS total,
             SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
      FROM classes c
-     LEFT JOIN class_subjects cs ON cs.class_id = c.id
-     LEFT JOIN attendance a ON a.class_subject_id = cs.id AND a.attendance_date = CURDATE()
+     LEFT JOIN attendance a ON a.class_id = c.id AND a.attendance_date = CURDATE()
             AND " . attendance_school_day_sql('a.attendance_date') . "
      WHERE c.status = 'active'
      GROUP BY c.id, c.name, c.grade_level, c.section
@@ -89,7 +88,7 @@ $atRisk = $pdo->query(
      FROM students s
      JOIN users u ON u.id = s.user_id
      LEFT JOIN classes c ON c.id = s.class_id
-     JOIN attendance a ON a.student_id = s.id
+     JOIN attendance a ON a.student_id = s.id AND a.class_id = s.class_id
      WHERE s.status = 'enrolled'
        AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
        AND " . attendance_school_day_sql('a.attendance_date') . "
@@ -102,15 +101,15 @@ $atRisk = $pdo->query(
 
 /* Recent attendance activity */
 $recent = $pdo->query(
-    "SELECT a.status, a.attendance_date, a.updated_at,
+     "SELECT a.status, a.attendance_date, a.updated_at,
             u.full_name, u.avatar_color, s.student_no,
-            sub.name AS subject_name, c.name AS class_name
+            COALESCE(sub.name, 'Daily attendance') AS subject_name, c.name AS class_name
      FROM attendance a
      JOIN students s ON s.id = a.student_id
      JOIN users u ON u.id = s.user_id
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     JOIN subjects sub ON sub.id = cs.subject_id
-     JOIN classes c ON c.id = cs.class_id
+     JOIN classes c ON c.id = a.class_id
+     LEFT JOIN class_subjects cs ON cs.id = a.class_subject_id
+     LEFT JOIN subjects sub ON sub.id = cs.subject_id
      WHERE " . attendance_school_day_sql('a.attendance_date') . "
      ORDER BY a.updated_at DESC, a.id DESC
      LIMIT 6"
@@ -241,7 +240,7 @@ require __DIR__ . '/../includes/header.php';
         <div class="card-head">
             <div>
                 <h2>Today's breakdown</h2>
-                <p><?= $isNoClassToday ? 'Weekend — no classes' : 'All subject sessions' ?></p>
+                <p><?= $isNoClassToday ? 'Weekend — no classes' : 'Across all classes' ?></p>
             </div>
         </div>
 
@@ -366,7 +365,7 @@ require __DIR__ . '/../includes/header.php';
                 <tr>
                     <th>Student</th>
                     <th>Class</th>
-                    <th>Subject</th>
+                    <th>Type</th>
                     <th>Date</th>
                     <th>Status</th>
                     <th>Updated</th>

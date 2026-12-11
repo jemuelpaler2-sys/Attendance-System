@@ -18,7 +18,7 @@ if (!is_valid_date($from)) {
     $from = date('Y-m-d', strtotime('-29 days'));
 }
 
-if (!is_valid_date($to)) {
+if (!is_valid_date($to) || $to > date('Y-m-d')) {
     $to = date('Y-m-d');
 }
 
@@ -43,8 +43,7 @@ if ($classFilter > 0) {
     $stmt = $pdo->prepare(
         'SELECT a.status, COUNT(*) AS total
          FROM attendance a
-         JOIN class_subjects cs ON cs.id = a.class_subject_id
-         WHERE cs.class_id = ? AND a.attendance_date BETWEEN ? AND ?
+         WHERE a.class_id = ? AND a.attendance_date BETWEEN ? AND ?
            AND ' . attendance_school_day_sql('a.attendance_date') . '
          GROUP BY a.status'
     );
@@ -86,8 +85,7 @@ if ($classFilter > 0) {
          LEFT JOIN (
              SELECT att.student_id, att.status
              FROM attendance att
-             JOIN class_subjects cs ON cs.id = att.class_subject_id
-             WHERE cs.class_id = ? AND att.attendance_date BETWEEN ? AND ?
+             WHERE att.class_id = ? AND att.attendance_date BETWEEN ? AND ?
                AND " . attendance_school_day_sql('att.attendance_date') . "
          ) a ON a.student_id = s.id
      WHERE s.class_id = ? AND s.status = 'enrolled'
@@ -98,21 +96,19 @@ if ($classFilter > 0) {
     $studentRows = $stmt->fetchAll();
 
     $stmt = $pdo->prepare(
-        "SELECT sub.code, sub.name,
+        "SELECT a.attendance_date AS name,
                 COUNT(a.id) AS total,
                 COALESCE(SUM(a.status = 'present'), 0) AS present,
                 COALESCE(SUM(a.status = 'late'), 0) AS late,
                 COALESCE(SUM(a.status = 'absent'), 0) AS absent,
                 COALESCE(SUM(a.status = 'excused'), 0) AS excused
-         FROM class_subjects cs
-         JOIN subjects sub ON sub.id = cs.subject_id
-         LEFT JOIN attendance a ON a.class_subject_id = cs.id AND a.attendance_date BETWEEN ? AND ?
-                AND " . attendance_school_day_sql('a.attendance_date') . "
-     WHERE cs.class_id = ?
-     GROUP BY cs.id, sub.code, sub.name
-     ORDER BY sub.name"
+         FROM attendance a
+         WHERE a.class_id = ? AND a.attendance_date BETWEEN ? AND ?
+           AND " . attendance_school_day_sql('a.attendance_date') . "
+         GROUP BY a.attendance_date
+         ORDER BY a.attendance_date DESC"
     );
-    $stmt->execute([$from, $to, $classFilter]);
+    $stmt->execute([$classFilter, $from, $to]);
     $subjectRows = $stmt->fetchAll();
 } else {
     $stmt = $pdo->prepare(
@@ -123,8 +119,7 @@ if ($classFilter > 0) {
                 COALESCE(SUM(a.status = 'absent'), 0) AS absent,
                 COALESCE(SUM(a.status = 'excused'), 0) AS excused
          FROM classes c
-         LEFT JOIN class_subjects cs ON cs.class_id = c.id
-         LEFT JOIN attendance a ON a.class_subject_id = cs.id AND a.attendance_date BETWEEN ? AND ?
+         LEFT JOIN attendance a ON a.class_id = c.id AND a.attendance_date BETWEEN ? AND ?
                 AND " . attendance_school_day_sql('a.attendance_date') . "
      GROUP BY c.id, c.name, c.grade_level, c.section
      ORDER BY c.grade_level, c.section"
@@ -370,10 +365,10 @@ require __DIR__ . '/../includes/header.php';
         <div class="card">
             <div class="card-head">
                 <div>
-                    <h2>By subject</h2>
-                    <p>Attendance rate per subject</p>
+                    <h2>By day</h2>
+                    <p>Attendance rate per school day</p>
                 </div>
-                <span class="material-icons-round">menu_book</span>
+                <span class="material-icons-round">calendar_month</span>
             </div>
 
             <div class="subject-bars">
@@ -383,7 +378,7 @@ require __DIR__ . '/../includes/header.php';
                 ?>
                     <div>
                         <div class="subject-bar-head">
-                            <span><?= e($subject['name']) ?></span>
+                            <span><?= e(format_date($subject['name'])) ?></span>
                             <strong><?= $total > 0 ? number_format($rate, 1) . '%' : '—' ?></strong>
                         </div>
                         <div class="progress <?= $total > 0 ? rate_class($rate) : '' ?>">
@@ -394,9 +389,9 @@ require __DIR__ . '/../includes/header.php';
 
                 <?php if (!$subjectRows): ?>
                     <div class="empty-state">
-                        <span class="material-icons-round">assignment</span>
-                        <strong>No subjects assigned</strong>
-                        <p>Assign subjects to this class to see a per-subject breakdown.</p>
+                        <span class="material-icons-round">event_busy</span>
+                        <strong>No attendance yet</strong>
+                        <p>Records for this class will appear here once attendance is marked.</p>
                     </div>
                 <?php endif; ?>
             </div>

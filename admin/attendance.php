@@ -10,65 +10,70 @@ require_role('admin');
 $pdo = db();
 $user = current_user();
 
-/* Save attendance with a standard form submission. */
+/* Save daily attendance with a standard form submission. */
 if (is_post() && post_param('save_attendance') === '1') {
     require_csrf('admin/attendance.php');
 
-    $csId = post_int('class_subject_id');
+    $classId = post_int('class_id');
     $postDate = post_param('attendance_date');
     $entries = $_POST['entries'] ?? [];
 
-    $cs = attendance_access($pdo, $csId, 'admin', (int) $user['id']);
+    $class = attendance_class_access($pdo, $classId, 'admin', (int) $user['id']);
 
-    if (!$cs || !is_valid_date($postDate) || !is_array($entries)) {
+    if (!$class || !is_valid_date($postDate) || !is_array($entries) || $postDate > date('Y-m-d')) {
         flash('Could not save attendance. Please check the class and date.', 'error');
         redirect('admin/attendance.php');
     }
 
     if (is_weekend($postDate)) {
         flash('No Class: attendance cannot be recorded on Saturdays or Sundays.', 'error');
-        redirect('admin/attendance.php?' . http_build_query(['class_subject' => $csId, 'date' => $postDate]));
+        redirect('admin/attendance.php?' . http_build_query(['class' => $classId, 'date' => $postDate]));
     }
 
     try {
-        $saved = save_attendance($pdo, $csId, $postDate, $entries, (int) $user['id']);
+        $saved = save_attendance($pdo, $classId, $postDate, $entries, (int) $user['id']);
         flash('Attendance saved for ' . $saved . ' student' . ($saved === 1 ? '' : 's') . '.', 'success');
+    } catch (InvalidArgumentException $e) {
+        flash($e->getMessage(), 'error');
     } catch (Throwable $e) {
         flash('Could not save attendance. Please try again.', 'error');
     }
 
-    redirect('admin/attendance.php?' . http_build_query(['class_subject' => $csId, 'date' => $postDate]));
+    redirect('admin/attendance.php?' . http_build_query(['class' => $classId, 'date' => $postDate]));
 }
 
-$classSubjects = attendance_class_subjects($pdo);
-$selectedId = get_int('class_subject');
+$classes = attendance_classes($pdo);
+$selectedId = get_int('class');
 $attendanceDate = get_param('date', date('Y-m-d'));
 
 if (!is_valid_date($attendanceDate) || $attendanceDate > date('Y-m-d')) {
     $attendanceDate = date('Y-m-d');
 }
 
-$attendanceCs = null;
+$attendanceClass = null;
 $roster = [];
+$hasExisting = 0;
 
 if ($selectedId > 0) {
-    $attendanceCs = attendance_access($pdo, $selectedId, 'admin', (int) $user['id']);
-    if (!$attendanceCs) {
-        flash('That class assignment could not be found.', 'error');
+    $attendanceClass = attendance_class_access($pdo, $selectedId, 'admin', (int) $user['id']);
+    if (!$attendanceClass) {
+        flash('That class could not be found.', 'error');
         $selectedId = 0;
-    } else {
-        $roster = is_weekend($attendanceDate) ? [] : attendance_roster($pdo, $selectedId, $attendanceDate);
+    } elseif (!is_weekend($attendanceDate)) {
+        $roster = attendance_roster($pdo, $selectedId, $attendanceDate);
+        $hasExisting = attendance_recorded_count($roster);
     }
 }
 
-$attendanceClassSubjects = $classSubjects;
+$attendanceClasses = $classes;
 $attendanceSelectedId = $selectedId;
 $attendanceRoster = $roster;
+$attendanceHasExisting = $hasExisting;
 $attendanceFilterPath = 'admin/attendance.php';
 $attendancePageTitle = 'Mark Attendance';
 
 $pageTitle = 'Mark Attendance';
-$pageSubtitle = 'Record or update attendance for any class.';
+$pageSubtitle = 'Record or update daily attendance for any class.';
 $activeNav = 'attendance';
 
 $extraScripts = '<script src="' . e(asset('js/attendance.js')) . '"></script>';
@@ -93,15 +98,15 @@ require __DIR__ . '/../includes/header.php';
     </div>
 </div>
 
-<?php if ($classSubjects): ?>
+<?php if ($classes): ?>
     <div class="info-banner mb-24">
         <span class="material-icons-round">bolt</span>
         <div>
             <strong>Simple attendance entry</strong>
-            <span>Use “Mark all present”, adjust exceptions, then click Save attendance.</span>
+            <span>Use &ldquo;Mark all present&rdquo;, adjust exceptions, then click Save attendance.</span>
         </div>
-        <?php if (!$attendanceCs): ?>
-            <a class="btn btn-sm" href="<?= e(query_url('admin/attendance.php', ['class_subject' => (int) $classSubjects[0]['id'], 'date' => $attendanceDate])) ?>">
+        <?php if (!$attendanceClass): ?>
+            <a class="btn btn-sm" href="<?= e(query_url('admin/attendance.php', ['class' => (int) $classes[0]['id'], 'date' => $attendanceDate])) ?>">
                 Start first class
             </a>
         <?php endif; ?>

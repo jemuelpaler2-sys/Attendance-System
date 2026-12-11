@@ -35,10 +35,11 @@ if (!is_file($smartrollConfigFile)) {
 
 $smartrollConfig = require $smartrollConfigFile;
 $smartrollDb = $smartrollConfig['db'] ?? [];
+$smartrollPrivacy = $smartrollConfig['privacy'] ?? [];
 
 define('APP_NAME', 'SmartRoll');
 define('SCHOOL_NAME', 'Nonok Norte National High School');
-define('APP_VERSION', '1.0.3');
+define('APP_VERSION', '1.0.7');
 define('APP_ENV', (string) ($smartrollConfig['environment'] ?? $smartrollEnvironment));
 define('APP_DEBUG', (bool) ($smartrollConfig['debug'] ?? false));
 
@@ -48,7 +49,19 @@ define('DB_NAME', (string) ($smartrollDb['name'] ?? ''));
 define('DB_USER', (string) ($smartrollDb['user'] ?? ''));
 define('DB_PASS', (string) ($smartrollDb['pass'] ?? ''));
 
-unset($smartrollEnvironment, $smartrollHost, $isLocalHost, $smartrollConfigFile, $smartrollConfig, $smartrollDb);
+/*
+ * Privacy Policy contact details.
+ * Leave these blank until the school verifies the official information.
+ * The Policy page only displays values that are configured and non-empty.
+ */
+define('PRIVACY_LAST_UPDATED', trim((string) ($smartrollPrivacy['last_updated'] ?? '')));
+define('PRIVACY_CONTACT_OFFICE', trim((string) ($smartrollPrivacy['contact_office'] ?? '')));
+define('PRIVACY_CONTACT_EMAIL', trim((string) ($smartrollPrivacy['contact_email'] ?? '')));
+define('PRIVACY_CONTACT_PHONE', trim((string) ($smartrollPrivacy['contact_phone'] ?? '')));
+define('PRIVACY_CONTACT_ADDRESS', trim((string) ($smartrollPrivacy['contact_address'] ?? '')));
+define('PRIVACY_DPO_NAME', trim((string) ($smartrollPrivacy['dpo_name'] ?? '')));
+
+unset($smartrollEnvironment, $smartrollHost, $isLocalHost, $smartrollConfigFile, $smartrollConfig, $smartrollDb, $smartrollPrivacy);
 
 date_default_timezone_set('Asia/Manila');
 

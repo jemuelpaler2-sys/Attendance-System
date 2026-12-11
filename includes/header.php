@@ -86,6 +86,12 @@ $role = user_role();
                     <a class="menu-item" href="<?= e(url(user_home())) ?>" role="menuitem">
                         <span class="material-icons-round">dashboard</span>Dashboard
                     </a>
+                    <a class="menu-item" href="<?= e(url('terms-and-conditions.php')) ?>" role="menuitem">
+                        <span class="material-icons-round">gavel</span>Terms &amp; Conditions
+                    </a>
+                    <a class="menu-item" href="<?= e(url('privacy-policy.php')) ?>" role="menuitem">
+                        <span class="material-icons-round">shield</span>Privacy Policy
+                    </a>
                     <div class="menu-divider"></div>
                     <form method="post" action="<?= e(url('logout.php')) ?>" class="menu-form">
                         <?= csrf_field() ?>

@@ -65,6 +65,7 @@ function render_nav_item(string $key, string $label, string $icon, ?int $count =
 
             <div class="nav-label">Teaching</div>
             <?php render_nav_item('attendance', 'Mark Attendance', 'fact_check', null, $activeNav); ?>
+            <?php render_nav_item('history', 'Attendance History', 'history', null, $activeNav); ?>
             <?php render_nav_item('students', 'My Students', 'groups', null, $activeNav); ?>
             <?php render_nav_item('reports', 'Reports', 'assessment', null, $activeNav); ?>
 
@@ -80,6 +81,10 @@ function render_nav_item(string $key, string $label, string $icon, ?int $count =
         <a class="nav-link<?= $activeNav === 'profile' ? ' active' : '' ?>" href="<?= e(url('profile.php')) ?>">
             <span class="material-icons-round">manage_accounts</span>
             <span>My Profile</span>
+        </a>
+        <a class="nav-link" href="<?= e(url('privacy-policy.php')) ?>">
+            <span class="material-icons-round">shield</span>
+            <span>Privacy Policy</span>
         </a>
     </div>
 

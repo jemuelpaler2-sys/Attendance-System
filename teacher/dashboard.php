@@ -12,37 +12,43 @@ $user = current_user();
 $teacherId = (int) $user['id'];
 $isNoClassToday = is_weekend(date('Y-m-d'));
 
-$assignments = attendance_class_subjects($pdo, $teacherId);
+$classes = attendance_classes($pdo, $teacherId);
 
-/* Today's marked/attended counts per assignment */
-$todayByCs = [];
+/* Today's marked/attended counts per class */
+$todayByClass = [];
 $stmt = $pdo->prepare(
-    "SELECT cs.id,
-            (SELECT COUNT(*) FROM attendance a
-              WHERE a.class_subject_id = cs.id AND a.attendance_date = CURDATE()
-                AND " . attendance_school_day_sql('a.attendance_date') . ") AS marked,
-            (SELECT COUNT(*) FROM attendance a
-              WHERE a.class_subject_id = cs.id AND a.attendance_date = CURDATE()
-                AND a.status IN ('present','late')
-                AND " . attendance_school_day_sql('a.attendance_date') . ") AS attended
-     FROM class_subjects cs
-     WHERE cs.teacher_id = ?"
+    "SELECT a.class_id,
+            COUNT(*) AS marked,
+            SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
+     FROM attendance a
+     WHERE a.attendance_date = CURDATE()
+       AND " . attendance_school_day_sql('a.attendance_date') . "
+       AND " . attendance_teacher_scope_sql('a.class_id') . "
+     GROUP BY a.class_id"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 foreach ($stmt->fetchAll() as $row) {
-    $todayByCs[(int) $row['id']] = ['marked' => (int) $row['marked'], 'attended' => (int) $row['attended']];
+    $todayByClass[(int) $row['class_id']] = ['marked' => (int) $row['marked'], 'attended' => (int) $row['attended']];
 }
 
-$distinctClasses = count(array_unique(array_map(static fn ($a) => (int) $a['class_id'], $assignments)));
-$loads = count($assignments);
+$stmt = $pdo->prepare('SELECT COUNT(*) FROM class_subjects WHERE teacher_id = ?');
+$stmt->execute([$teacherId]);
+$loads = (int) $stmt->fetchColumn();
+
+$teacherClassIds = teacher_class_ids($pdo, $teacherId);
+$distinctClasses = count($classes);
 
 $stmt = $pdo->prepare(
-    "SELECT COUNT(DISTINCT s.id)
+    "SELECT COUNT(*)
      FROM students s
-     JOIN class_subjects cs ON cs.class_id = s.class_id
-     WHERE cs.teacher_id = ? AND s.status = 'enrolled'"
+     WHERE s.status = 'enrolled'
+       AND s.class_id IN (SELECT cs.class_id FROM class_subjects cs
+                          JOIN classes c ON c.id = cs.class_id
+                          WHERE cs.teacher_id = ? AND c.status = 'active'
+                          UNION
+                          SELECT id FROM classes WHERE adviser_id = ? AND status = 'active')"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $studentTotal = (int) $stmt->fetchColumn();
 
 /* Today's status breakdown for this teacher */
@@ -50,12 +56,12 @@ $todayCounts = ['present' => 0, 'late' => 0, 'absent' => 0, 'excused' => 0];
 $stmt = $pdo->prepare(
     'SELECT a.status, COUNT(*) AS total
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     WHERE cs.teacher_id = ? AND a.attendance_date = CURDATE()
+     WHERE a.attendance_date = CURDATE()
        AND ' . attendance_school_day_sql('a.attendance_date') . '
+       AND ' . attendance_teacher_scope_sql('a.class_id') . '
      GROUP BY a.status'
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 foreach ($stmt->fetchAll() as $row) {
     if (isset($todayCounts[$row['status']])) {
         $todayCounts[$row['status']] = (int) $row['total'];
@@ -64,7 +70,7 @@ foreach ($stmt->fetchAll() as $row) {
 $todayTotal = array_sum($todayCounts);
 $todayRate = attendance_rate($todayCounts['present'], $todayCounts['late'], $todayCounts['absent'], $todayCounts['excused']);
 $sessionsMarked = 0;
-foreach ($todayByCs as $entry) {
+foreach ($todayByClass as $entry) {
     if ($entry['marked'] > 0) {
         $sessionsMarked++;
     }
@@ -81,12 +87,12 @@ $stmt = $pdo->prepare(
     "SELECT a.attendance_date, COUNT(*) AS total,
             SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     WHERE cs.teacher_id = ? AND a.attendance_date BETWEEN ? AND ?
+     WHERE a.attendance_date BETWEEN ? AND ?
        AND " . attendance_school_day_sql('a.attendance_date') . "
+       AND " . attendance_teacher_scope_sql('a.class_id') . "
      GROUP BY a.attendance_date"
 );
-$stmt->execute([$teacherId, array_key_first($trend), array_key_last($trend)]);
+$stmt->execute([array_key_first($trend), array_key_last($trend), $teacherId, $teacherId]);
 foreach ($stmt->fetchAll() as $row) {
     if (isset($trend[$row['attendance_date']])) {
         $total = (int) $row['total'];
@@ -110,37 +116,37 @@ $stmt = $pdo->prepare(
      FROM students s
      JOIN users u ON u.id = s.user_id
      JOIN classes c ON c.id = s.class_id
-     JOIN class_subjects cs ON cs.class_id = s.class_id AND cs.teacher_id = ?
-     JOIN attendance a ON a.student_id = s.id AND a.class_subject_id = cs.id
+     JOIN attendance a ON a.student_id = s.id AND a.class_id = s.class_id
      WHERE s.status = 'enrolled'
        AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
        AND " . attendance_school_day_sql('a.attendance_date') . "
+       AND " . attendance_teacher_scope_sql('a.class_id') . "
      GROUP BY s.id, u.full_name, u.avatar_color, s.student_no, c.name
      HAVING COUNT(DISTINCT a.id) > 0
         AND (SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) / COUNT(DISTINCT a.id)) < 0.90
      ORDER BY (SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) / COUNT(DISTINCT a.id)) ASC
      LIMIT 5"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $atRisk = $stmt->fetchAll();
 
 /* Recent activity in this teacher's classes */
 $stmt = $pdo->prepare(
-    "SELECT a.status, a.attendance_date, a.updated_at,
+     "SELECT a.status, a.attendance_date, a.updated_at,
             u.full_name, u.avatar_color, s.student_no,
-            sub.name AS subject_name, c.name AS class_name
+            COALESCE(sub.name, 'Daily attendance') AS subject_name, c.name AS class_name
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
      JOIN students s ON s.id = a.student_id
      JOIN users u ON u.id = s.user_id
-     JOIN subjects sub ON sub.id = cs.subject_id
-     JOIN classes c ON c.id = cs.class_id
-     WHERE cs.teacher_id = ?
-       AND " . attendance_school_day_sql('a.attendance_date') . "
+     JOIN classes c ON c.id = a.class_id
+     LEFT JOIN class_subjects cs ON cs.id = a.class_subject_id
+     LEFT JOIN subjects sub ON sub.id = cs.subject_id
+     WHERE " . attendance_school_day_sql('a.attendance_date') . "
+       AND " . attendance_teacher_scope_sql('a.class_id') . "
      ORDER BY a.updated_at DESC, a.id DESC
      LIMIT 6"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $recent = $stmt->fetchAll();
 
 $firstName = explode(' ', trim((string) $user['full_name']))[0];
@@ -249,7 +255,7 @@ require __DIR__ . '/../includes/header.php';
         </div>
 
         <div class="row-between mt-24" style="padding-top:16px;border-top:1px solid var(--outline)">
-            <span class="text-sm text-muted"><?= $isNoClassToday ? 'No Class today' : $sessionsMarked . ' of ' . $loads . ' sessions marked today' ?></span>
+            <span class="text-sm text-muted"><?= $isNoClassToday ? 'No Class today' : $sessionsMarked . ' of ' . $distinctClasses . ' classes marked today' ?></span>
             <a class="btn btn-text btn-sm" href="<?= e(url('teacher/attendance.php')) ?>">Open attendance</a>
         </div>
     </div>
@@ -258,7 +264,7 @@ require __DIR__ . '/../includes/header.php';
         <div class="card-head">
             <div>
                 <h2>Today's breakdown</h2>
-                <p><?= $isNoClassToday ? 'Weekend — no classes' : 'Across your subject loads' ?></p>
+                <p><?= $isNoClassToday ? 'Weekend — no classes' : 'Across your classes' ?></p>
             </div>
         </div>
 
@@ -283,10 +289,10 @@ require __DIR__ . '/../includes/header.php';
         </div>
 
         <div class="info-banner mt-24">
-            <span class="material-icons-round"><?= $isNoClassToday ? 'event_busy' : ($sessionsMarked >= $loads && $loads > 0 ? 'verified' : 'pending_actions') ?></span>
+            <span class="material-icons-round"><?= $isNoClassToday ? 'event_busy' : ($sessionsMarked >= $distinctClasses && $distinctClasses > 0 ? 'verified' : 'pending_actions') ?></span>
             <div>
-                <strong><?= $isNoClassToday ? 'No Class today' : ($sessionsMarked >= $loads && $loads > 0 ? 'All sessions marked' : 'Sessions still pending') ?></strong>
-                <span><?= $isNoClassToday ? 'Saturdays and Sundays are not school days. Attendance resumes on the next school day.' : ($sessionsMarked >= $loads && $loads > 0 ? 'Great job keeping attendance up to date.' : 'Complete today’s attendance for your remaining classes.') ?></span>
+                <strong><?= $isNoClassToday ? 'No Class today' : ($sessionsMarked >= $distinctClasses && $distinctClasses > 0 ? 'All classes marked' : 'Classes still pending') ?></strong>
+                <span><?= $isNoClassToday ? 'Saturdays and Sundays are not school days. Attendance resumes on the next school day.' : ($sessionsMarked >= $distinctClasses && $distinctClasses > 0 ? 'Great job keeping attendance up to date.' : 'Complete today’s attendance for your remaining classes.') ?></span>
             </div>
         </div>
     </div>
@@ -297,7 +303,7 @@ require __DIR__ . '/../includes/header.php';
         <div class="table-toolbar-title">
             <span class="material-icons-round">class</span>
             My classes
-            <span class="count"><?= count($assignments) ?> loads</span>
+            <span class="count"><?= count($classes) ?> classes</span>
         </div>
         <a class="btn btn-text btn-sm" href="<?= e(url('teacher/students.php')) ?>">
             View all students
@@ -310,7 +316,6 @@ require __DIR__ . '/../includes/header.php';
             <thead>
                 <tr>
                     <th>Class</th>
-                    <th>Subject</th>
                     <th>Students</th>
                     <th>Today's status</th>
                     <th>Today's rate</th>
@@ -318,24 +323,18 @@ require __DIR__ . '/../includes/header.php';
                 </tr>
             </thead>
             <tbody>
-                <?php foreach ($assignments as $assignment):
-                    $info = $todayByCs[(int) $assignment['id']] ?? ['marked' => 0, 'attended' => 0];
+                <?php foreach ($classes as $class):
+                    $info = $todayByClass[(int) $class['id']] ?? ['marked' => 0, 'attended' => 0];
                     $rate = $info['marked'] > 0 ? round(($info['attended'] / $info['marked']) * 100, 1) : 0.0;
                 ?>
                     <tr>
                         <td>
                             <div class="cell-meta">
-                                <strong><?= e($assignment['class_name']) ?></strong>
-                                <span><?= e($assignment['grade_level'] . ' · ' . $assignment['section']) ?></span>
+                                <strong><?= e($class['name']) ?></strong>
+                                <span><?= e($class['grade_level'] . ' · ' . $class['section']) ?></span>
                             </div>
                         </td>
-                        <td>
-                            <div class="row" style="gap:8px">
-                                <span class="chip chip-role" style="font-family:monospace"><?= e($assignment['subject_code']) ?></span>
-                                <?= e($assignment['subject_name']) ?>
-                            </div>
-                        </td>
-                        <td><?= (int) $assignment['student_count'] ?></td>
+                        <td><?= (int) $class['student_count'] ?></td>
                         <td>
                             <?php if ($isNoClassToday): ?>
                                 <span class="chip chip-muted">
@@ -368,7 +367,7 @@ require __DIR__ . '/../includes/header.php';
                         <td>
                             <div class="table-actions">
                                 <a class="btn btn-tonal btn-sm"
-                                   href="<?= e(query_url('teacher/attendance.php', ['class_subject' => (int) $assignment['id'], 'date' => date('Y-m-d')])) ?>">
+                                   href="<?= e(query_url('teacher/attendance.php', ['class' => (int) $class['id'], 'date' => date('Y-m-d')])) ?>">
                                     <span class="material-icons-round">fact_check</span>
                                     Mark
                                 </a>
@@ -377,13 +376,13 @@ require __DIR__ . '/../includes/header.php';
                     </tr>
                 <?php endforeach; ?>
 
-                <?php if (!$assignments): ?>
+                <?php if (!$classes): ?>
                     <tr>
-                        <td colspan="6">
+                        <td colspan="5">
                             <div class="empty-state">
                                 <span class="material-icons-round">assignment_ind</span>
-                                <strong>No subject loads yet</strong>
-                                <p>Ask an administrator to assign you to a class and subject.</p>
+                                <strong>No classes yet</strong>
+                                <p>Ask an administrator to assign you as an adviser or to a class subject.</p>
                             </div>
                         </td>
                     </tr>

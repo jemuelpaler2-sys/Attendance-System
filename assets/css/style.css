@@ -2284,6 +2284,16 @@ body.modal-open {
     width: min(760px, 100%);
 }
 
+/* Forms that wrap the modal body + footer must flex like the modal itself so
+   the body scrolls and the action buttons (Save/Cancel) always stay visible. */
+.modal > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .modal-head {
     display: flex;
     align-items: flex-start;
@@ -3767,13 +3777,13 @@ body.modal-open {
 
     .modal-scrim {
         padding: 14px;
-        align-items: flex-end;
+        align-items: center;
     }
 
     .modal {
         width: 100%;
         max-height: calc(100vh - 28px);
-        border-radius: 24px 24px 18px 18px;
+        border-radius: var(--radius-xl);
     }
 
     .modal-head {

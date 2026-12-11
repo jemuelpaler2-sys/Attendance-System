@@ -101,6 +101,16 @@
     ---------------------------------------------------------------------- */
     var lastFocused = null;
 
+    /* Modal overlays are position: fixed. Any transformed ancestor (for
+       example the .page-enter entrance animation) becomes their containing
+       block, which offsets and clips them. Reparent every overlay to <body>
+       so fixed positioning is measured against the viewport. */
+    document.querySelectorAll(".modal-scrim").forEach(function (scrim) {
+        if (scrim.parentNode !== document.body) {
+            document.body.appendChild(scrim);
+        }
+    });
+
     function syncBodyScrollLock() {
         var hasOpenModal = !!document.querySelector(".modal-scrim.open");
         document.body.classList.toggle("modal-open", hasOpenModal);

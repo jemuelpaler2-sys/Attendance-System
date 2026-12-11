@@ -63,24 +63,26 @@ $monthCounts = student_status_counts(
 $monthTotal = array_sum($monthCounts);
 $monthRate = attendance_rate($monthCounts['present'], $monthCounts['late'], $monthCounts['absent'], $monthCounts['excused']);
 
-/* Subject breakdown */
+/* Monthly breakdown */
 $stmt = $pdo->prepare(
-    "SELECT sub.id, sub.code, sub.name,
+    "SELECT DATE_FORMAT(a.attendance_date, '%Y-%m') AS month_key,
             COUNT(a.id) AS total,
             COALESCE(SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END), 0) AS present,
             COALESCE(SUM(CASE WHEN a.status = 'late' THEN 1 ELSE 0 END), 0) AS late,
             COALESCE(SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END), 0) AS absent,
             COALESCE(SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END), 0) AS excused
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     JOIN subjects sub ON sub.id = cs.subject_id
      WHERE a.student_id = ?
        AND " . attendance_school_day_sql('a.attendance_date') . "
-     GROUP BY sub.id, sub.code, sub.name
-     ORDER BY sub.name"
+     GROUP BY DATE_FORMAT(a.attendance_date, '%Y-%m')
+     ORDER BY month_key DESC"
 );
 $stmt->execute([$studentId]);
 $subjects = $stmt->fetchAll();
+foreach ($subjects as &$monthRow) {
+    $monthRow['name'] = format_date($monthRow['month_key'] . '-01', 'F Y');
+}
+unset($monthRow);
 
 $focusSubjects = array_values(array_filter($subjects, static function (array $subject): bool {
     $total = (int) $subject['total'];
@@ -115,13 +117,10 @@ foreach ($stmt->fetchAll() as $row) {
 /* Recent attendance */
 $stmt = $pdo->prepare(
     "SELECT a.status, a.attendance_date, a.remarks,
-            sub.name AS subject_name, sub.code AS subject_code,
-            c.name AS class_name, t.full_name AS teacher_name
+            c.name AS class_name, COALESCE(t.full_name, '—') AS teacher_name
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     JOIN subjects sub ON sub.id = cs.subject_id
-     JOIN classes c ON c.id = cs.class_id
-     JOIN users t ON t.id = cs.teacher_id
+     JOIN classes c ON c.id = a.class_id
+     LEFT JOIN users t ON t.id = a.marked_by
      WHERE a.student_id = ?
        AND " . attendance_school_day_sql('a.attendance_date') . "
      ORDER BY a.attendance_date DESC, a.id DESC
@@ -222,7 +221,7 @@ require __DIR__ . '/../includes/header.php';
         <div class="card-head">
             <div>
                 <h2>Your last 7 days</h2>
-                <p>Daily attendance across your subjects</p>
+                <p>Daily attendance for your class</p>
             </div>
             <span class="chip <?= $monthRate >= 90 ? 'chip-present' : ($monthRate >= 75 ? 'chip-late' : 'chip-absent') ?>">
                 <span class="material-icons-round">calendar_month</span>
@@ -292,10 +291,10 @@ require __DIR__ . '/../includes/header.php';
     <div class="card">
         <div class="card-head">
             <div>
-                <h2>By subject</h2>
-                <p>Your attendance rate per subject</p>
+                <h2>By month</h2>
+                <p>Your attendance rate per month</p>
             </div>
-            <span class="material-icons-round">menu_book</span>
+            <span class="material-icons-round">calendar_month</span>
         </div>
 
         <div class="subject-bars">
@@ -307,7 +306,7 @@ require __DIR__ . '/../includes/header.php';
                     <div class="subject-bar-head">
                         <span>
                             <?= e($subject['name']) ?>
-                            <span class="text-xs text-tertiary" style="display:block;font-weight:400"><?= e($subject['code']) ?> · <?= $records ?> records</span>
+                            <span class="text-xs text-tertiary" style="display:block;font-weight:400"><?= $records ?> records</span>
                         </span>
                         <strong><?= $records > 0 ? number_format($rate, 1) . '%' : '—' ?></strong>
                     </div>
@@ -319,16 +318,16 @@ require __DIR__ . '/../includes/header.php';
 
             <?php if (!$subjects): ?>
                 <div class="empty-state">
-                    <span class="material-icons-round">menu_book</span>
-                    <strong>No subject records yet</strong>
-                    <p>Attendance will appear here once your teachers begin marking classes.</p>
+                    <span class="material-icons-round">calendar_month</span>
+                    <strong>No attendance records yet</strong>
+                    <p>Attendance will appear here once your teacher begins marking classes.</p>
                 </div>
             <?php endif; ?>
         </div>
 
         <?php if ($focusSubjects): ?>
             <hr class="divider">
-            <div class="text-sm text-muted mb-12">Subjects below 90%</div>
+            <div class="text-sm text-muted mb-12">Months below 90%</div>
             <div class="row row-wrap">
                 <?php foreach ($focusSubjects as $subject):
                     $rate = attendance_rate((int) $subject['present'], (int) $subject['late'], (int) $subject['absent'], (int) $subject['excused']);
@@ -365,17 +364,16 @@ require __DIR__ . '/../includes/header.php';
                         <span class="material-icons-round"><?= $iconMap[$row['status']] ?? 'history' ?></span>
                     </span>
                     <div class="activity-body">
-                        <strong><?= e($row['subject_name']) ?> · <?= e(status_meta($row['status'])['label']) ?></strong>
+                        <strong><?= e($row['class_name']) ?> · <?= e(status_meta($row['status'])['label']) ?></strong>
                         <span>
                             <?= e(format_date($row['attendance_date'], 'l, M j')) ?> ·
-                            <?= e($row['class_name']) ?> ·
                             <?= e($row['teacher_name']) ?>
                             <?php if ($row['remarks']): ?>
                                 · “<?= e($row['remarks']) ?>”
                             <?php endif; ?>
                         </span>
                     </div>
-                    <span class="activity-time"><?= e($row['subject_code']) ?></span>
+                    <span class="activity-time"><?= e(format_date($row['attendance_date'], 'M j')) ?></span>
                 </div>
             <?php endforeach; ?>
 

@@ -121,7 +121,8 @@ CREATE TABLE class_subjects (
 -- ------------------------------------------------------------
 CREATE TABLE attendance (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    class_subject_id  INT UNSIGNED NOT NULL,
+    class_id          INT UNSIGNED NOT NULL,
+    class_subject_id  INT UNSIGNED DEFAULT NULL,
     student_id        INT UNSIGNED NOT NULL,
     attendance_date   DATE NOT NULL,
     status            ENUM('present','late','absent','excused') NOT NULL DEFAULT 'present',
@@ -130,9 +131,13 @@ CREATE TABLE attendance (
     created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_attendance_class_date (class_id, student_id, attendance_date),
     UNIQUE KEY uq_attendance (class_subject_id, student_id, attendance_date),
     KEY idx_attendance_student_date (student_id, attendance_date),
     KEY idx_attendance_date (attendance_date),
+    KEY idx_attendance_class_date (class_id, attendance_date),
+    CONSTRAINT fk_att_class FOREIGN KEY (class_id)
+        REFERENCES classes (id) ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT fk_att_cs FOREIGN KEY (class_subject_id)
         REFERENCES class_subjects (id) ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT fk_att_student FOREIGN KEY (student_id)

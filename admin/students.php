@@ -536,6 +536,7 @@ require __DIR__ . '/../includes/header.php';
                         </select>
                         <label for="class_id">Class</label>
                         <span class="select-arrow material-icons-round">expand_more</span>
+                        <p class="field-hint">Pick a class so the teachers assigned to it can see this student.</p>
                     </div>
 
                     <div class="field">

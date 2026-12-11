@@ -90,6 +90,24 @@
         });
     }
 
+    var totalStudents = parseInt(form.getAttribute("data-total") || "0", 10) || 0;
+    var hasExisting = form.getAttribute("data-has-existing") === "1";
+
+    if (hasExisting && window.showSnackbar) {
+        window.showSnackbar("Attendance for this date has already been recorded. Review the existing entries before saving.", "info");
+    }
+
+    function beginSaving() {
+        saving = true;
+        dirty = false;
+
+        if (saveButton) {
+            saveButton.disabled = true;
+            saveButton.classList.add("disabled");
+        }
+        setState("Saving attendance…", "", "cloud_upload");
+    }
+
     form.addEventListener("submit", function (event) {
         if (isWeekendDate(attendanceDate)) {
             event.preventDefault();
@@ -105,14 +123,38 @@
             return;
         }
 
-        saving = true;
-        dirty = false;
-
-        if (saveButton) {
-            saveButton.disabled = true;
-            saveButton.classList.add("disabled");
+        // Native submission after the confirmation dialog has been accepted.
+        if (form.dataset.confirmed === "1") {
+            beginSaving();
+            return;
         }
-        setState("Saving attendance…", "", "cloud_upload");
+
+        event.preventDefault();
+
+        var message = (hasExisting
+            ? "The existing attendance for this date will be updated."
+            : "Attendance will be saved for this date.")
+            + " This covers " + totalStudents + " enrolled student" + (totalStudents === 1 ? "" : "s") + ".";
+
+        function proceed() {
+            form.dataset.confirmed = "1";
+            beginSaving();
+            form.submit();
+        }
+
+        if (window.smartrollConfirm) {
+            window.smartrollConfirm({
+                title: "Save attendance?",
+                message: message,
+                confirmText: "Save attendance",
+                danger: false,
+                icon: "save"
+            }).then(function (ok) {
+                if (ok) proceed();
+            });
+        } else {
+            proceed();
+        }
     });
 
     window.addEventListener("beforeunload", function (event) {

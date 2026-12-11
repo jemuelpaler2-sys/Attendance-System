@@ -11,18 +11,24 @@ $pdo = db();
 $user = current_user();
 $teacherId = (int) $user['id'];
 
-$classes = attendance_class_subjects($pdo, $teacherId);
+$classes = teacher_classes($pdo, $teacherId);
 $classMap = [];
-foreach ($classes as $load) {
-    $classMap[(int) $load['class_id']] = [
-        'id' => (int) $load['class_id'],
-        'name' => $load['class_name'],
-        'grade_level' => $load['grade_level'],
-        'section' => $load['section'],
-        'student_count' => (int) $load['student_count'],
+foreach ($classes as $class) {
+    $classMap[(int) $class['id']] = [
+        'id' => (int) $class['id'],
+        'name' => $class['name'],
+        'grade_level' => $class['grade_level'],
+        'section' => $class['section'],
+        'student_count' => (int) $class['student_count'],
     ];
 }
 $classes = array_values($classMap);
+
+$classScopeSql = 's.class_id IN (SELECT cs.class_id FROM class_subjects cs
+                  JOIN classes c ON c.id = cs.class_id
+                  WHERE cs.teacher_id = ? AND c.status = \'active\'
+                  UNION
+                  SELECT id FROM classes WHERE adviser_id = ? AND status = \'active\')';
 
 $q = trim(get_param('q'));
 $classFilter = get_int('class');
@@ -52,13 +58,13 @@ if ($q !== '') {
 $whereSql = implode(' AND ', $where);
 
 $stmt = $pdo->prepare(
-    "SELECT COUNT(DISTINCT s.id)
+    "SELECT COUNT(*)
      FROM students s
      JOIN users u ON u.id = s.user_id
-     JOIN class_subjects cs ON cs.class_id = s.class_id
-     WHERE cs.teacher_id = ? AND {$whereSql}"
+     WHERE {$whereSql}
+       AND {$classScopeSql}"
 );
-$stmt->execute(array_merge([$teacherId], $whereParams));
+$stmt->execute(array_merge($whereParams, [$teacherId, $teacherId]));
 $total = (int) $stmt->fetchColumn();
 $pagination = pagination_data($total, $perPage, $page);
 
@@ -73,40 +79,40 @@ $stmt = $pdo->prepare(
      FROM students s
      JOIN users u ON u.id = s.user_id
      JOIN classes c ON c.id = s.class_id
-     JOIN class_subjects cs ON cs.class_id = s.class_id AND cs.teacher_id = ?
       LEFT JOIN attendance a
              ON a.student_id = s.id
-            AND a.class_subject_id = cs.id
+            AND a.class_id = s.class_id
             AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
             AND " . attendance_school_day_sql('a.attendance_date') . "
      WHERE {$whereSql}
+       AND {$classScopeSql}
      GROUP BY s.id, s.student_no, s.guardian_name, s.guardian_phone,
               u.full_name, u.avatar_color, u.email,
               c.id, c.name, c.grade_level, c.section
      ORDER BY u.full_name
      LIMIT {$pagination['per_page']} OFFSET {$pagination['offset']}"
 );
-$stmt->execute(array_merge([$teacherId], $whereParams));
+$stmt->execute(array_merge($whereParams, [$teacherId, $teacherId]));
 $students = $stmt->fetchAll();
 
 $stmt = $pdo->prepare(
-    "SELECT COUNT(DISTINCT s.id)
+    "SELECT COUNT(*)
      FROM students s
-     JOIN class_subjects cs ON cs.class_id = s.class_id
-     WHERE cs.teacher_id = ? AND s.status = 'enrolled'"
+     WHERE s.status = 'enrolled'
+       AND {$classScopeSql}"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $studentTotal = (int) $stmt->fetchColumn();
 
 $stmt = $pdo->prepare(
     "SELECT COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END), 0) AS attended
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     WHERE cs.teacher_id = ? AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
-       AND " . attendance_school_day_sql('a.attendance_date') . ""
+     WHERE a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+       AND " . attendance_school_day_sql('a.attendance_date') . "
+       AND " . attendance_teacher_scope_sql('a.class_id') . ""
     );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $summary = $stmt->fetch();
 $scopeTotal = (int) ($summary['total'] ?? 0);
 $scopeAttended = (int) ($summary['attended'] ?? 0);
@@ -118,17 +124,17 @@ $stmt = $pdo->prepare(
                COUNT(DISTINCT a.id) AS total,
                SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
         FROM students s
-        JOIN class_subjects cs ON cs.class_id = s.class_id
-        JOIN attendance a ON a.student_id = s.id AND a.class_subject_id = cs.id
-        WHERE cs.teacher_id = ? AND s.status = 'enrolled'
+        JOIN attendance a ON a.student_id = s.id AND a.class_id = s.class_id
+        WHERE s.status = 'enrolled'
           AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
           AND " . attendance_school_day_sql('a.attendance_date') . "
+          AND " . attendance_teacher_scope_sql('a.class_id') . "
         GROUP BY s.id
         HAVING COUNT(DISTINCT a.id) > 0
            AND (SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) / COUNT(DISTINCT a.id)) < 0.90
     ) AS at_risk"
 );
-$stmt->execute([$teacherId]);
+$stmt->execute([$teacherId, $teacherId]);
 $atRiskCount = (int) $stmt->fetchColumn();
 
 $pageTitle = 'My Students';

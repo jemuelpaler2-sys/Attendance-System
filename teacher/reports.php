@@ -11,82 +11,52 @@ $pdo = db();
 $user = current_user();
 $teacherId = (int) $user['id'];
 
-$loads = attendance_class_subjects($pdo, $teacherId);
+$classes = attendance_classes($pdo, $teacherId);
 $classMap = [];
-foreach ($loads as $load) {
-    $classMap[(int) $load['class_id']] = [
-        'id' => (int) $load['class_id'],
-        'name' => $load['class_name'],
-        'grade_level' => $load['grade_level'],
-        'section' => $load['section'],
-    ];
+foreach ($classes as $class) {
+    $classMap[(int) $class['id']] = $class;
 }
 
 $classFilter = get_int('class');
-$studentFilter = get_int('student');
+if ($classFilter > 0 && !isset($classMap[$classFilter])) {
+    $classFilter = 0;
+}
+
 $from = get_param('from', date('Y-m-d', strtotime('-29 days')));
 $to = get_param('to', date('Y-m-d'));
 
 if (!is_valid_date($from)) {
     $from = date('Y-m-d', strtotime('-29 days'));
 }
-
-if (!is_valid_date($to)) {
+if (!is_valid_date($to) || $to > date('Y-m-d')) {
     $to = date('Y-m-d');
 }
-
 if ($from > $to) {
     [$from, $to] = [$to, $from];
 }
 
-if ($classFilter > 0 && !isset($classMap[$classFilter])) {
-    $classFilter = 0;
-}
-
-$selectedStudent = null;
-if ($studentFilter > 0) {
-    $stmt = $pdo->prepare(
-        "SELECT s.id, s.student_no, s.class_id, c.name AS class_name,
-                u.full_name, u.avatar_color
-         FROM students s
-         JOIN users u ON u.id = s.user_id
-         JOIN classes c ON c.id = s.class_id
-         JOIN class_subjects cs ON cs.class_id = s.class_id AND cs.teacher_id = ?
-         WHERE s.id = ? AND s.status = 'enrolled'
-         LIMIT 1"
-    );
-    $stmt->execute([$teacherId, $studentFilter]);
-    $selectedStudent = $stmt->fetch();
-
-    if ($selectedStudent) {
-        $classFilter = (int) $selectedStudent['class_id'];
-    } else {
-        $studentFilter = 0;
-    }
-}
-
-$selectedClass = $classFilter > 0 ? ($classMap[$classFilter] ?? null) : null;
+$selectedClass = $classFilter > 0 ? $classMap[$classFilter] : null;
 $scopeLabel = $selectedClass ? $selectedClass['name'] : 'All my classes';
 
-/* Status totals within the teacher's scope */
-$scopeWhere = 'cs.teacher_id = ? AND a.attendance_date BETWEEN ? AND ? AND ' . attendance_school_day_sql('a.attendance_date');
-$scopeParams = [$teacherId, $from, $to];
+/* Attendance status totals for the scope. */
+$scopeWhere = [
+    attendance_school_day_sql('a.attendance_date'),
+    'a.attendance_date BETWEEN ? AND ?',
+    attendance_teacher_scope_sql('a.class_id'),
+];
+$scopeParams = [$from, $to, $teacherId, $teacherId];
 
 if ($classFilter > 0) {
-    $scopeWhere .= ' AND cs.class_id = ?';
+    $scopeWhere[] = 'a.class_id = ?';
     $scopeParams[] = $classFilter;
 }
 
-if ($studentFilter > 0) {
-    $scopeWhere .= ' AND a.student_id = ?';
-    $scopeParams[] = $studentFilter;
-}
+$scopeWhereSql = implode(' AND ', $scopeWhere);
 
 $stmt = $pdo->prepare(
     "SELECT a.status, COUNT(*) AS total
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     WHERE {$scopeWhere}
+     WHERE {$scopeWhereSql}
      GROUP BY a.status"
 );
 $stmt->execute($scopeParams);
@@ -97,22 +67,46 @@ foreach ($stmt->fetchAll() as $row) {
         $counts[$row['status']] = (int) $row['total'];
     }
 }
-
 $totalRecords = array_sum($counts);
 $overallRate = attendance_rate($counts['present'], $counts['late'], $counts['absent'], $counts['excused']);
 
-/* Per-student summary across this teacher's subject loads */
-$studentWhere = "s.status = 'enrolled'";
-$studentParams = [$teacherId, $from, $to];
+/* Enrolled students in scope. */
+$enrolledWhere = "s.status = 'enrolled'";
+$enrolledParams = [];
+if ($classFilter > 0) {
+    $enrolledWhere .= ' AND s.class_id = ?';
+    $enrolledParams[] = $classFilter;
+} else {
+    $enrolledWhere .= ' AND s.class_id IN (
+        SELECT cs.class_id FROM class_subjects cs
+        JOIN classes ec ON ec.id = cs.class_id
+        WHERE cs.teacher_id = ? AND ec.status = \'active\'
+        UNION
+        SELECT ea.id FROM classes ea WHERE ea.adviser_id = ? AND ea.status = \'active\'
+    )';
+    $enrolledParams[] = $teacherId;
+    $enrolledParams[] = $teacherId;
+}
+$stmt = $pdo->prepare("SELECT COUNT(*) FROM students s WHERE {$enrolledWhere}");
+$stmt->execute($enrolledParams);
+$enrolledTotal = (int) $stmt->fetchColumn();
 
+/* Per-student summary across the scope. */
+$studentWhere = "s.status = 'enrolled'";
+$studentParams = [$from, $to];
 if ($classFilter > 0) {
     $studentWhere .= ' AND s.class_id = ?';
     $studentParams[] = $classFilter;
-}
-
-if ($studentFilter > 0) {
-    $studentWhere .= ' AND s.id = ?';
-    $studentParams[] = $studentFilter;
+} else {
+    $studentWhere .= ' AND s.class_id IN (
+        SELECT cs.class_id FROM class_subjects cs
+        JOIN classes sc ON sc.id = cs.class_id
+        WHERE cs.teacher_id = ? AND sc.status = \'active\'
+        UNION
+        SELECT sa.id FROM classes sa WHERE sa.adviser_id = ? AND sa.status = \'active\'
+    )';
+    $studentParams[] = $teacherId;
+    $studentParams[] = $teacherId;
 }
 
 $stmt = $pdo->prepare(
@@ -127,12 +121,11 @@ $stmt = $pdo->prepare(
      FROM students s
      JOIN users u ON u.id = s.user_id
      JOIN classes c ON c.id = s.class_id
-     JOIN class_subjects cs ON cs.class_id = s.class_id AND cs.teacher_id = ?
-      LEFT JOIN attendance a
-             ON a.student_id = s.id
-            AND a.class_subject_id = cs.id
-            AND a.attendance_date BETWEEN ? AND ?
-            AND " . attendance_school_day_sql('a.attendance_date') . "
+     LEFT JOIN attendance a
+            ON a.student_id = s.id
+           AND a.class_id = s.class_id
+           AND a.attendance_date BETWEEN ? AND ?
+           AND " . attendance_school_day_sql('a.attendance_date') . "
      WHERE {$studentWhere}
      GROUP BY s.id, s.student_no, u.full_name, u.avatar_color, c.name
      ORDER BY u.full_name"
@@ -140,53 +133,50 @@ $stmt = $pdo->prepare(
 $stmt->execute($studentParams);
 $studentRows = $stmt->fetchAll();
 
-/* Per-subject breakdown for this teacher */
-$subjectJoin = 'a.attendance_date BETWEEN ? AND ? AND ' . attendance_school_day_sql('a.attendance_date');
-$subjectParams = [$from, $to];
-
-if ($studentFilter > 0) {
-    $subjectJoin .= ' AND a.student_id = ?';
-    $subjectParams[] = $studentFilter;
-}
-
-$subjectWhere = 'cs.teacher_id = ?';
-$subjectParams[] = $teacherId;
-
+/* Per-class breakdown. */
+$classWhere = 'c.status = \'active\'';
+$classParams = [$from, $to];
 if ($classFilter > 0) {
-    $subjectWhere .= ' AND cs.class_id = ?';
-    $subjectParams[] = $classFilter;
+    $classWhere .= ' AND c.id = ?';
+    $classParams[] = $classFilter;
+} else {
+    $classWhere .= ' AND (c.adviser_id = ?
+                         OR c.id IN (SELECT cs.class_id FROM class_subjects cs
+                                      WHERE cs.teacher_id = ?))';
+    $classParams[] = $teacherId;
+    $classParams[] = $teacherId;
 }
 
 $stmt = $pdo->prepare(
-    "SELECT cs.id, sub.code, sub.name, c.name AS class_name,
+    "SELECT c.id, c.name, c.grade_level, c.section,
             COUNT(a.id) AS total,
             COALESCE(SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END), 0) AS present,
             COALESCE(SUM(CASE WHEN a.status = 'late' THEN 1 ELSE 0 END), 0) AS late,
             COALESCE(SUM(CASE WHEN a.status = 'absent' THEN 1 ELSE 0 END), 0) AS absent,
             COALESCE(SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END), 0) AS excused
-     FROM class_subjects cs
-     JOIN subjects sub ON sub.id = cs.subject_id
-     JOIN classes c ON c.id = cs.class_id
-     LEFT JOIN attendance a ON a.class_subject_id = cs.id AND {$subjectJoin}
-     WHERE {$subjectWhere}
-     GROUP BY cs.id, sub.code, sub.name, c.name
-     ORDER BY c.name, sub.name"
+     FROM classes c
+     LEFT JOIN attendance a
+            ON a.class_id = c.id
+           AND a.attendance_date BETWEEN ? AND ?
+           AND " . attendance_school_day_sql('a.attendance_date') . "
+     WHERE {$classWhere}
+     GROUP BY c.id, c.name, c.grade_level, c.section
+     ORDER BY c.grade_level, c.section, c.name"
 );
-$stmt->execute($subjectParams);
-$subjectRows = $stmt->fetchAll();
+$stmt->execute($classParams);
+$classRows = $stmt->fetchAll();
 
 $filterParams = [
     'class' => $classFilter > 0 ? $classFilter : '',
-    'student' => $studentFilter > 0 ? $studentFilter : '',
     'from' => $from,
     'to' => $to,
 ];
 
-/* CSV export */
+/* CSV export. */
 if (get_param('export') === 'csv') {
     $rows = [];
     foreach ($studentRows as $student) {
-        $rate = attendance_rate((int) $student['present'], (int) $student['late'], (int) $student['absent'], (int) $student['excused']);
+        $studentRate = attendance_rate((int) $student['present'], (int) $student['late'], (int) $student['absent'], (int) $student['excused']);
         $rows[] = [
             $student['student_no'],
             $student['full_name'],
@@ -196,13 +186,13 @@ if (get_param('export') === 'csv') {
             (int) $student['absent'],
             (int) $student['excused'],
             (int) $student['total'],
-            number_format($rate, 1) . '%',
+            number_format($studentRate, 1) . '%',
         ];
     }
 
-    $label = $selectedStudent
-        ? preg_replace('/[^a-z0-9]+/i', '-', $selectedStudent['full_name'])
-        : ($selectedClass ? preg_replace('/[^a-z0-9]+/i', '-', $selectedClass['name']) : 'my-classes');
+    $label = $selectedClass
+        ? preg_replace('/[^a-z0-9]+/i', '-', $selectedClass['name'])
+        : 'my-classes';
 
     send_csv(
         'teacher-attendance-' . $label . '-' . $from . '-to-' . $to . '.csv',
@@ -221,9 +211,13 @@ require __DIR__ . '/../includes/header.php';
 <div class="page-head">
     <div class="page-head-text">
         <h1>Attendance Reports</h1>
-        <p>Review attendance for <?= e($scopeLabel) ?><?= $selectedStudent ? ' · ' . e($selectedStudent['full_name']) : '' ?>.</p>
+        <p>Review attendance for <?= e($scopeLabel) ?>.</p>
     </div>
     <div class="page-head-actions">
+        <a class="btn btn-outlined" href="<?= e(url('teacher/history.php')) ?>">
+            <span class="material-icons-round">history</span>
+            History
+        </a>
         <button class="btn btn-outlined" type="button" onclick="window.print()">
             <span class="material-icons-round">print</span>
             Print
@@ -235,27 +229,8 @@ require __DIR__ . '/../includes/header.php';
     </div>
 </div>
 
-<?php if ($selectedStudent): ?>
-    <div class="info-banner mb-24">
-        <span class="avatar sm" style="background: <?= e(avatar_color($selectedStudent['avatar_color'])) ?>">
-            <?= e(initials($selectedStudent['full_name'])) ?>
-        </span>
-        <div>
-            <strong>Showing <?= e($selectedStudent['full_name']) ?></strong>
-            <span><?= e($selectedStudent['student_no']) ?> · <?= e($selectedStudent['class_name']) ?></span>
-        </div>
-        <a class="btn btn-sm" href="<?= e(query_url('teacher/reports.php', ['from' => $from, 'to' => $to])) ?>">
-            Clear student filter
-        </a>
-    </div>
-<?php endif; ?>
-
 <div class="card mb-24">
     <form method="get" action="<?= e(url('teacher/reports.php')) ?>" class="filter-bar">
-        <?php if ($studentFilter > 0): ?>
-            <input type="hidden" name="student" value="<?= $studentFilter ?>">
-        <?php endif; ?>
-
         <div class="field is-static">
             <select name="class" aria-label="Class">
                 <option value="">All my classes</option>
@@ -292,6 +267,14 @@ require __DIR__ . '/../includes/header.php';
             <?= e(date_range_label($from, $to)) ?>
         </span>
     </form>
+</div>
+
+<div class="info-banner mb-24">
+    <span class="material-icons-round">groups</span>
+    <div>
+        <strong><?= $enrolledTotal ?> enrolled student<?= $enrolledTotal === 1 ? '' : 's' ?> in <?= e($scopeLabel) ?></strong>
+        <span><?= $totalRecords ?> attendance record<?= $totalRecords === 1 ? '' : 's' ?> from <?= e(date_range_label($from, $to)) ?>. Percentage is calculated from saved records.</span>
+    </div>
 </div>
 
 <div class="grid grid-4 mb-24">
@@ -366,7 +349,7 @@ require __DIR__ . '/../includes/header.php';
                 </thead>
                 <tbody>
                     <?php foreach ($studentRows as $student):
-                        $rate = attendance_rate((int) $student['present'], (int) $student['late'], (int) $student['absent'], (int) $student['excused']);
+                        $studentRate = attendance_rate((int) $student['present'], (int) $student['late'], (int) $student['absent'], (int) $student['excused']);
                         $records = (int) $student['total'];
                     ?>
                         <tr>
@@ -388,8 +371,8 @@ require __DIR__ . '/../includes/header.php';
                             <td><?= (int) $student['excused'] ?></td>
                             <td>
                                 <?php if ($records > 0): ?>
-                                    <span class="chip <?= $rate >= 90 ? 'chip-present' : ($rate >= 75 ? 'chip-late' : 'chip-absent') ?>">
-                                        <?= number_format($rate, 1) ?>%
+                                    <span class="chip <?= $studentRate >= 90 ? 'chip-present' : ($studentRate >= 75 ? 'chip-late' : 'chip-absent') ?>">
+                                        <?= number_format($studentRate, 1) ?>%
                                     </span>
                                 <?php else: ?>
                                     <span class="chip chip-muted">No records</span>
@@ -417,36 +400,36 @@ require __DIR__ . '/../includes/header.php';
     <div class="card">
         <div class="card-head">
             <div>
-                <h2>By subject</h2>
-                <p>Attendance rate across your loads</p>
+                <h2>By class</h2>
+                <p>Attendance rate across your classes</p>
             </div>
-            <span class="material-icons-round">menu_book</span>
+            <span class="material-icons-round">class</span>
         </div>
 
         <div class="subject-bars">
-            <?php foreach ($subjectRows as $subject):
-                $rate = attendance_rate((int) $subject['present'], (int) $subject['late'], (int) $subject['absent'], (int) $subject['excused']);
-                $records = (int) $subject['total'];
+            <?php foreach ($classRows as $class):
+                $classRate = attendance_rate((int) $class['present'], (int) $class['late'], (int) $class['absent'], (int) $class['excused']);
+                $records = (int) $class['total'];
             ?>
                 <div>
                     <div class="subject-bar-head">
                         <span>
-                            <?= e($subject['name']) ?>
-                            <span class="text-xs text-tertiary" style="display:block;font-weight:400"><?= e($subject['class_name']) ?></span>
+                            <?= e($class['name']) ?>
+                            <span class="text-xs text-tertiary" style="display:block;font-weight:400"><?= e($class['grade_level'] . ' &middot; ' . $class['section']) ?></span>
                         </span>
-                        <strong><?= $records > 0 ? number_format($rate, 1) . '%' : '—' ?></strong>
+                        <strong><?= $records > 0 ? number_format($classRate, 1) . '%' : '&mdash;' ?></strong>
                     </div>
-                    <div class="progress <?= $records > 0 ? rate_class($rate) : '' ?>">
-                        <span style="width: <?= $records > 0 ? max(2, $rate) : 0 ?>%"></span>
+                    <div class="progress <?= $records > 0 ? rate_class($classRate) : '' ?>">
+                        <span style="width: <?= $records > 0 ? max(2, $classRate) : 0 ?>%"></span>
                     </div>
                 </div>
             <?php endforeach; ?>
 
-            <?php if (!$subjectRows): ?>
+            <?php if (!$classRows): ?>
                 <div class="empty-state">
-                    <span class="material-icons-round">assignment</span>
-                    <strong>No subject loads</strong>
-                    <p>Ask an administrator to assign you to a class and subject.</p>
+                    <span class="material-icons-round">class</span>
+                    <strong>No classes</strong>
+                    <p>Ask an administrator to assign you to a class.</p>
                 </div>
             <?php endif; ?>
         </div>

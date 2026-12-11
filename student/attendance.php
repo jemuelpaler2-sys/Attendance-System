@@ -26,21 +26,8 @@ if (!$student) {
 
 $studentId = (int) $student['id'];
 
-$subjects = $pdo->prepare(
-    "SELECT DISTINCT sub.id, sub.code, sub.name
-     FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     JOIN subjects sub ON sub.id = cs.subject_id
-     WHERE a.student_id = ?
-       AND " . attendance_school_day_sql('a.attendance_date') . "
-     ORDER BY sub.name"
-);
-$subjects->execute([$studentId]);
-$subjects = $subjects->fetchAll();
-
 $from = get_param('from', date('Y-m-d', strtotime('-29 days')));
 $to = get_param('to', date('Y-m-d'));
-$subjectFilter = get_int('subject');
 $statusFilter = get_param('status');
 $page = max(1, get_int('page', 1));
 $perPage = 15;
@@ -49,7 +36,7 @@ if (!is_valid_date($from)) {
     $from = date('Y-m-d', strtotime('-29 days'));
 }
 
-if (!is_valid_date($to)) {
+if (!is_valid_date($to) || $to > date('Y-m-d')) {
     $to = date('Y-m-d');
 }
 
@@ -62,18 +49,8 @@ if (!in_array($statusFilter, $validStatuses, true)) {
     $statusFilter = '';
 }
 
-$subjectIds = array_map(static fn ($subject) => (int) $subject['id'], $subjects);
-if ($subjectFilter > 0 && !in_array($subjectFilter, $subjectIds, true)) {
-    $subjectFilter = 0;
-}
-
 $baseWhere = 'a.student_id = ? AND a.attendance_date BETWEEN ? AND ? AND ' . attendance_school_day_sql('a.attendance_date');
 $baseParams = [$studentId, $from, $to];
-
-if ($subjectFilter > 0) {
-    $baseWhere .= ' AND cs.subject_id = ?';
-    $baseParams[] = $subjectFilter;
-}
 
 $statusWhere = $baseWhere;
 $statusParams = $baseParams;
@@ -86,7 +63,6 @@ if ($statusFilter !== '') {
 $stmt = $pdo->prepare(
     "SELECT a.status, COUNT(*) AS total
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
      WHERE {$baseWhere}
      GROUP BY a.status"
 );
@@ -104,7 +80,6 @@ $summaryRate = attendance_rate($counts['present'], $counts['late'], $counts['abs
 $stmt = $pdo->prepare(
     "SELECT COUNT(*)
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
      WHERE {$statusWhere}"
 );
 $stmt->execute($statusParams);
@@ -113,13 +88,10 @@ $pagination = pagination_data($total, $perPage, $page);
 
 $stmt = $pdo->prepare(
     "SELECT a.id, a.status, a.attendance_date, a.remarks, a.updated_at,
-            sub.code AS subject_code, sub.name AS subject_name,
-            c.name AS class_name, t.full_name AS teacher_name
+            c.name AS class_name, COALESCE(t.full_name, '—') AS teacher_name
      FROM attendance a
-     JOIN class_subjects cs ON cs.id = a.class_subject_id
-     JOIN subjects sub ON sub.id = cs.subject_id
-     JOIN classes c ON c.id = cs.class_id
-     JOIN users t ON t.id = cs.teacher_id
+     JOIN classes c ON c.id = a.class_id
+     LEFT JOIN users t ON t.id = a.marked_by
      WHERE {$statusWhere}
      ORDER BY a.attendance_date DESC, a.id DESC
      LIMIT {$pagination['per_page']} OFFSET {$pagination['offset']}"
@@ -130,7 +102,6 @@ $records = $stmt->fetchAll();
 $filterParams = [
     'from' => $from,
     'to' => $to,
-    'subject' => $subjectFilter > 0 ? $subjectFilter : '',
     'status' => $statusFilter,
 ];
 
@@ -144,7 +115,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="page-head">
     <div class="page-head-text">
         <h1>My Attendance</h1>
-        <p>Review every attendance record across your classes and subjects.</p>
+        <p>Review every daily attendance record for your class.</p>
     </div>
     <div class="page-head-actions">
         <?php if ($student['class_name']): ?>
@@ -178,19 +149,6 @@ require __DIR__ . '/../includes/header.php';
         <div class="field is-static">
             <input type="date" name="to" value="<?= e($to) ?>" max="<?= e(date('Y-m-d')) ?>" aria-label="To date">
             <label>To</label>
-        </div>
-
-        <div class="field is-static">
-            <select name="subject" aria-label="Subject">
-                <option value="">All subjects</option>
-                <?php foreach ($subjects as $subject): ?>
-                    <option value="<?= (int) $subject['id'] ?>" <?= $subjectFilter === (int) $subject['id'] ? 'selected' : '' ?>>
-                        <?= e($subject['name']) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-            <span class="select-arrow material-icons-round">expand_more</span>
-            <label>Subject</label>
         </div>
 
         <div class="field is-static">
@@ -290,9 +248,8 @@ require __DIR__ . '/../includes/header.php';
             <thead>
                 <tr>
                     <th>Date</th>
-                    <th>Subject</th>
                     <th>Class</th>
-                    <th>Teacher</th>
+                    <th>Recorded by</th>
                     <th>Status</th>
                     <th>Remarks</th>
                 </tr>
@@ -304,12 +261,6 @@ require __DIR__ . '/../includes/header.php';
                             <div class="cell-meta">
                                 <strong><?= e(format_date($record['attendance_date'], 'M j, Y')) ?></strong>
                                 <span><?= e(format_date($record['attendance_date'], 'l')) ?></span>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="row" style="gap:8px">
-                                <span class="chip chip-role" style="font-family:monospace"><?= e($record['subject_code']) ?></span>
-                                <?= e($record['subject_name']) ?>
                             </div>
                         </td>
                         <td><?= e($record['class_name']) ?></td>
@@ -327,13 +278,13 @@ require __DIR__ . '/../includes/header.php';
 
                 <?php if (!$records): ?>
                     <tr>
-                        <td colspan="6">
-                            <div class="empty-state">
-                                <span class="material-icons-round">event_busy</span>
-                                <strong>No attendance records found</strong>
-                                <p>Try a different date range, subject or status filter.</p>
-                            </div>
-                        </td>
+                            <td colspan="5">
+                                <div class="empty-state">
+                                    <span class="material-icons-round">event_busy</span>
+                                    <strong>No attendance records found</strong>
+                                    <p>Try a different date range or status filter.</p>
+                                </div>
+                            </td>
                     </tr>
                 <?php endif; ?>
             </tbody>

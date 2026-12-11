@@ -304,7 +304,7 @@ require __DIR__ . '/../includes/header.php';
                         <td>
                             <div class="table-actions">
                                 <a class="icon-btn" title="Mark attendance"
-                                   href="<?= e(query_url('admin/attendance.php', ['class_subject' => (int) $assignment['id'], 'date' => date('Y-m-d')])) ?>">
+                                   href="<?= e(query_url('admin/attendance.php', ['class' => (int) $assignment['class_id'], 'date' => date('Y-m-d')])) ?>">
                                     <span class="material-icons-round">fact_check</span>
                                 </a>
                                 <button class="icon-btn" type="button" title="Edit assignment"
