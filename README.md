@@ -131,13 +131,6 @@ SmartRoll chooses its database configuration automatically:
 
 Local mode enables debug messages. Online mode disables them. Keep `debug` set to `false` in `config/config.online.php`.
 
-## Demo Accounts
-
-| Role | Username | Password |
-| --- | --- | --- |
-| Administrator | `admin` | `admin123` |
-| Teacher | `maria.santos` | `teacher123` |
-| Student | `juan.dela` | `student123` |
 
 Additional seeded teachers use `teacher123`; additional seeded students use `student123`. Change these credentials after installation.
 
