@@ -183,18 +183,20 @@ $flash = get_flash();
             <p class="auth-footer-copy">
                 &copy; <?= date('Y') ?> <?= e(SCHOOL_NAME) ?>. All rights reserved.
             </p>
-            <a class="auth-footer-link" href="<?= e(url('terms-and-conditions.php')) ?>">
-                <span class="material-icons-round" aria-hidden="true">gavel</span>
-                <span>Terms &amp; Conditions</span>
-            </a>
-            <a class="auth-footer-link" href="<?= e(url('privacy-policy.php')) ?>">
-                <span class="material-icons-round" aria-hidden="true">shield</span>
-                <span>Privacy Policy</span>
-            </a>
-            <a class="auth-footer-link" href="about-developer.html">
-                <span class="material-icons-round" aria-hidden="true">person</span>
-                <span>About Us</span>
-            </a>
+            <div class="auth-footer-links">
+                <a class="auth-footer-link" href="<?= e(url('terms-and-conditions.php')) ?>">
+                    <span class="material-icons-round" aria-hidden="true">gavel</span>
+                    <span>Terms &amp; Conditions</span>
+                </a>
+                <a class="auth-footer-link" href="<?= e(url('privacy-policy.php')) ?>">
+                    <span class="material-icons-round" aria-hidden="true">shield</span>
+                    <span>Privacy Policy</span>
+                </a>
+                <a class="auth-footer-link" href="about-developer.html">
+                    <span class="material-icons-round" aria-hidden="true">person</span>
+                    <span>About Us</span>
+                </a>
+            </div>
         </footer>
     </section>
 </div>

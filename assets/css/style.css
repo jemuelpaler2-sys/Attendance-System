@@ -2845,7 +2845,7 @@ body.modal-open {
 }
 
 .auth-footer {
-    width: min(420px, 100%);
+    width: min(560px, 100%);
     margin-top: 22px;
     display: flex;
     flex-direction: column;
@@ -2860,13 +2860,22 @@ body.modal-open {
     margin: 0;
 }
 
+.auth-footer-links {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    width: 100%;
+}
+
 .auth-footer-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 7px;
     min-height: 34px;
-    padding: 7px 14px;
+    padding: 7px 10px;
     border: 1px solid transparent;
     border-radius: 999px;
     background: transparent;
@@ -2874,6 +2883,7 @@ body.modal-open {
     font: inherit;
     font-weight: 600;
     line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
     transition: background-color var(--transition), border-color var(--transition), color var(--transition);
 }
@@ -2895,6 +2905,8 @@ body.modal-open {
 
 .auth-footer-link .material-icons-round {
     font-size: 16px;
+    line-height: 1;
+    flex-shrink: 0;
 }
 
 /* --------------------------------------------------------------------------
@@ -3859,9 +3871,13 @@ body.modal-open {
         gap: 8px;
     }
 
+    .auth-footer-links {
+        gap: 4px 10px;
+    }
+
     .auth-footer-link {
         min-height: 32px;
-        padding: 7px 12px;
+        padding: 7px 10px;
     }
 }
 
